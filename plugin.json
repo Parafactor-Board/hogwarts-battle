@@ -1,0 +1,29 @@
+{
+  "id": "hogwarts-battle",
+  "repo": "Parafactor-Board/hogwarts-battle",
+  "name": {"hu": "Harry Potter – Roxforti csata", "en": "Harry Potter – Hogwarts Battle"},
+  "description": {
+    "hu": "Az Útitársból vezérelhető asztali kijelző, 21 helyszín és külön játékostábla a fizikai kártyákhoz.",
+    "en": "Control the table display from the Companion. Includes 21 locations and a player mat for physical cards."
+  },
+  "icon": "icon.jpg",
+  "actions": [
+    {
+      "id": "companion",
+      "label": {"hu": "Útitárs", "en": "Companion"},
+      "run": "companion.py",
+      "default": true
+    },
+    {
+      "id": "table",
+      "label": {"hu": "Alaptábla", "en": "Main board"},
+      "run": "board.py",
+      "args": ["--table"]
+    },
+    {
+      "id": "mat",
+      "label": {"hu": "Játékostábla", "en": "Player mat"},
+      "run": "board.py"
+    }
+  ]
+}

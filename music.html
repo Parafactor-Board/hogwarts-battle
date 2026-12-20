@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="{{lang}}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roxforti csata · Zene</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#0b1422; color:#f7f2e8; font:16px/1.5 "Segoe UI",sans-serif; color-scheme:dark }
+  main { width:min(1120px, 94%); margin:clamp(24px,7vh,90px) auto }
+  header, .row, .actions, form { display:flex; align-items:center; gap:12px }
+  header { border-bottom:1px solid #304864; margin-bottom:28px; padding-bottom:18px }
+  h1, h2, p { margin:0 }
+  h1 { font:normal clamp(25px,4vw,36px) Georgia,serif; color:#f5ce89 }
+  h2 { font-size:20px; margin-right:auto; overflow-wrap:anywhere }
+  p, small { color:#b9c9da; font-size:14px }
+  button, input, a { font:inherit; border-radius:7px }
+  button, a { color:#f7f2e8; cursor:pointer; border:0; background:#21344a; padding:10px 16px; font-weight:600 }
+  button:hover, a:hover { background:#304864 }
+  button:disabled { opacity:.6; cursor:wait }
+  :focus-visible { outline:2px solid #f5ce89; outline-offset:2px }
+  .primary { background:#f5ce89; color:#0b1422 }
+  .primary:hover { background:#ffdfa8 }
+  #providers { display:flex; gap:6px; margin-bottom:18px }
+  #providers button { flex:1; padding:8px 12px }
+  .layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(350px,1fr); gap:30px }
+  #stage { border-radius:12px; overflow:hidden; background:#121f31; position:relative }
+  #stage:empty { aspect-ratio:16/9; background:url(cover.jpg) center/cover }
+  iframe { display:block; border:0; width:100%; min-height:200px; aspect-ratio:16/9 }
+  .spotify, #stage .spotify iframe { height:352px }
+  .actions { margin:16px 0 8px; flex-wrap:wrap }
+  .actions button, a { white-space:nowrap; font-size:14px; text-decoration:none }
+  .row { border-bottom:1px solid #21344a; gap:4px; padding:6px 0 }
+  .play { flex:1; display:flex; align-items:center; text-align:left; min-width:0; padding:10px; gap:14px; background:none }
+  .play::before { content:"▶"; color:#f5ce89; font-size:14px }
+  .play[aria-current] { background:#21344a; color:#f5ce89 }
+  .play span { overflow-wrap:anywhere }
+  small { display:block; font-weight:400 }
+  .remove, #restore { background:none; color:#b9c9da; font-weight:400 }
+  .remove { font-size:23px; padding:4px 12px }
+  .remove:hover { color:#ffb4a9; background:#412630 }
+  #restore { font-size:14px; padding:12px 0 }
+  #restore:hover { color:#f5ce89; text-decoration:underline }
+  #empty { margin:16px 0 0 }
+  form { margin-top:26px; background:#121f31; padding:20px; border-radius:12px; align-items:flex-end }
+  label { flex:1; color:#b9c9da; font-size:14px; min-width:0 }
+  label:last-of-type { flex:2 }
+  input { width:100%; margin-top:6px; padding:10px 12px; font-size:16px; line-height:22px;
+          background:#0b1422; border:1px solid #405672; color:#f7f2e8 }
+  #status { margin:10px 0; color:#f5ce89 }
+  #status.error { color:#ffb4a9 }
+  @media(max-width:850px) {
+    main { width:min(640px,92%) }
+    .layout { grid-template-columns:100%; gap:22px }
+    header { margin-bottom:18px }
+    form { flex-direction:column; align-items:stretch; margin-top:10px }
+  }
+</style>
+<main>
+  <header><h1 id="title"></h1></header>
+  <div class="layout">
+    <section>
+      <div id="stage"></div>
+      <div class="actions">
+        <h2 id="current"></h2>
+        <a id="external" hidden target="_blank" rel="noopener"></a>
+        <button id="stop" hidden></button>
+      </div>
+      <p id="hint" role="status"></p>
+    </section>
+    <section>
+      <div id="providers">
+        <button id="YouTube">YouTube</button>
+        <button id="Spotify">Spotify</button>
+      </div>
+      <h2 id="heading"></h2>
+      <div id="lists"></div>
+      <p id="empty" hidden></p>
+      <button id="restore"></button>
+    </section>
+  </div>
+  <form id="add">
+    <label><span id="nameLabel"></span><input id="name" maxlength="80" autocomplete="off"></label>
+    <label><span id="urlLabel"></span><input id="url" required maxlength="2048" autocomplete="off" placeholder="https://…"></label>
+    <button class="primary" id="save"></button>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const t = (hu, en) => document.documentElement.lang === "en" ? en : hu;
+  document.title = el("title").textContent = t("Roxforti csata · Zene", "Hogwarts Battle · Music");
+  el("heading").textContent = t("Lejátszási listák", "Playlists");
+  el("empty").textContent = t("Még nincs mentett listád.", "No playlists saved yet.");
+  el("restore").textContent = t("Alaplisták visszaállítása", "Restore default playlists");
+  el("stop").textContent = t("Leállítás", "Stop");
+  el("nameLabel").textContent = t("Név (nem kötelező)", "Name (optional)");
+  el("urlLabel").textContent = t("Spotify- vagy YouTube-lista linkje", "Spotify or YouTube playlist link");
+  el("save").textContent = t("Hozzáadás", "Add playlist");
+  let current = null, library = [], provider = location.hash === "#Spotify" ? "Spotify" : "YouTube";
+  let remote, spotifyPlayer, spotifyApi;
+  const channel = new BroadcastChannel("hogwarts-music");
+  channel.onmessage = () => select(null);
+
+  function disconnect() {
+    if (!remote) return;
+    const body = JSON.stringify({action:"close", client:remote.client});
+    remote = null;
+    navigator.sendBeacon("player", new Blob([body], {type:"application/json"}));
+  }
+  window.addEventListener("pagehide", () => select(null));
+
+  function spotifyLists() {
+    return library.filter(item => item.service === "Spotify");
+  }
+
+  async function connect(item) {
+    const session = {client:crypto.randomUUID(), mode:"loading"};
+    remote = session;
+    let data = {action:"connect", name:item.name, url:item.url};
+    try {
+      while (remote === session) {
+        const response = await fetch("player", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({...data, client:session.client})
+        });
+        if (!response.ok) throw new Error();
+        for (const command of await response.json()) {
+          if (remote !== session) return;
+          if (command === "stop" || command === "disconnect") return select(null);
+          if (session.mode === "loading" || session.mode === "local") continue;
+          if (youtubePlayer) {
+            if (command === "play") youtubePlayer.playVideo();
+            if (command === "pause") youtubePlayer.pauseVideo();
+            if (command === "previous") youtubePlayer.previousVideo();
+            if (command === "next") youtubePlayer.nextVideo();
+          } else if (spotifyPlayer) {
+            if (command === "play") spotifyPlayer.resume();
+            if (command === "pause") spotifyPlayer.pause();
+            if (command === "restart") spotifyPlayer.restart();
+            // Spotify's Embed API has no previous/next track commands.
+            if (command === "previous" || command === "next") {
+              const lists = spotifyLists();
+              const index = lists.findIndex(list => list.url === item.url);
+              if (index < 0 || lists.length < 2) continue;
+              const step = command === "next" ? 1 : -1;
+              return select(lists[(index + step + lists.length) % lists.length], session.mode === "playing");
+            }
+          }
+        }
+        data = {action:"poll", mode:session.mode, canStep:item.service === "YouTube" || spotifyLists().length > 1};
+      }
+    } catch {
+      if (remote === session) {
+        el("hint").textContent = t("Az Útitárs vezérlése megszakadt. Használd a lejátszó gombjait.",
+                                  "Companion disconnected. Use the controls in the player.");
+      }
+    }
+  }
+
+  async function playSpotify(mount, item, autoplay) {
+    const session = remote;
+    if (!spotifyApi) {
+      spotifyApi = new Promise((resolve, reject) => {
+        window.onSpotifyIframeApiReady = resolve;
+        const script = document.createElement("script");
+        script.src = "https://open.spotify.com/embed/iframe-api/v1";
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    try {
+      const api = await spotifyApi;
+      if (!mount.isConnected) return;
+      const target = document.createElement("div");
+      mount.append(target);
+      api.createController(target, {uri:"spotify:playlist:" + item.key, width:"100%", height:352}, player => {
+        if (!mount.isConnected) return player.destroy();
+        spotifyPlayer = player;
+        player.addListener("ready", () => {
+          if (session !== remote) return;
+          session.mode = "paused";
+          if (autoplay) player.play();
+        });
+        player.addListener("playback_update", e => {
+          session.mode = e.data.isPaused ? "paused" : "playing";
+        });
+      });
+    } catch {
+      spotifyApi = null;
+      if (!mount.isConnected) return;
+      session.mode = "local";
+      const frame = document.createElement("iframe");
+      frame.title = item.name;
+      frame.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+      frame.src = "https://open.spotify.com/embed/playlist/" + item.key;
+      mount.replaceChildren(frame);
+      el("hint").textContent = t("A Spotify csak a böngészőből vezérelhető.",
+                                "Spotify controls are only available in the browser.");
+    }
+  }
+
+  let youtubeApi, youtubePlayer;
+  function loadYouTube() {
+    if (window.YT?.Player) return Promise.resolve(window.YT);
+    if (!youtubeApi) {
+      youtubeApi = new Promise((resolve, reject) => {
+        window.onYouTubeIframeAPIReady = () => resolve(window.YT);
+        const script = document.createElement("script");
+        script.src = "https://www.youtube.com/iframe_api";
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
+    return youtubeApi;
+  }
+
+  async function playYouTube(frame, key, start = 0) {
+    const session = remote;
+    session.mode = "loading";
+    const hint = el("hint");
+    const help = t("Ha nem indul el, nyomd meg a ▶ gombot, vagy nyisd meg a listát a YouTube ↗ gombbal.",
+                   "If playback does not start, press ▶ or open the playlist with YouTube ↗.");
+    // The embed URL counts from 1, while the player API counts from 0.
+    const src = "https://www.youtube.com/embed?listType=playlist&autoplay=1&list=" + key
+                + (start ? "&index=" + (start + 1) : "");
+    hint.textContent = t("Lejátszó betöltése…", "Loading player…");
+    let api;
+    try {
+      api = await loadYouTube();
+    } catch {
+      youtubeApi = null;
+      if (!frame.isConnected) return;
+      session.mode = "local";
+      frame.src = src;
+      hint.textContent = t("Az automatikus léptetés nem érhető el. ", "Automatic skipping is unavailable. ") + help;
+      return;
+    }
+    if (!frame.isConnected) return;
+    hint.textContent = help;
+    frame.src = src + "&enablejsapi=1&origin=" + encodeURIComponent(location.origin);
+    let pending, requested = start;
+    youtubePlayer = new api.Player(frame, {events: {
+      onReady({target}) {
+        session.mode = target.getPlayerState() === api.PlayerState.PLAYING ? "playing" : "paused";
+      },
+      onStateChange({target, data}) {
+        if (!frame.isConnected) return;
+        if ([api.PlayerState.PAUSED, api.PlayerState.ENDED, api.PlayerState.CUED].includes(data))
+          session.mode = "paused";
+        if (data !== api.PlayerState.PLAYING) return;
+        session.mode = "playing";
+        clearTimeout(pending);
+        requested = Math.max(0, target.getPlaylistIndex() ?? 0);
+        hint.textContent = help;
+      },
+      onError({target, data}) {
+        if (!frame.isConnected) return;
+        clearTimeout(pending);
+        if (![5, 100, 101, 150].includes(data)) {
+          hint.textContent = help;
+          return;
+        }
+        const failed = target.getPlaylistIndex();
+        hint.textContent = t("Ez a videó nem érhető el. Ugrás a következőre…",
+                             "Video unavailable. Skipping to the next track…");
+        // YouTube sometimes advances on its own or reports one error twice.
+        pending = setTimeout(() => {
+          if (!frame.isConnected) return;
+          const index = target.getPlaylistIndex();
+          if (index >= 0 && index !== failed && index !== requested) return;
+          const count = target.getPlaylist()?.length;
+          const next = Math.max(requested, failed ?? -1) + 1;
+          if (count && next >= count) {
+            hint.textContent = t("Nincs több elérhető szám. Próbáld meg a YouTube ↗ gombbal.",
+                                 "No more playable tracks. Try opening the playlist with YouTube ↗.");
+          } else if (count) {
+            requested = next;
+            target.playVideoAt(next);
+          } else if (start < 5) {
+            // A blocked first video can leave the player without a queue or working controls.
+            const replacement = document.createElement("iframe");
+            replacement.title = frame.title;
+            replacement.allow = frame.allow;
+            target.destroy();
+            youtubePlayer = null;
+            el("stage").replaceChildren(replacement);
+            playYouTube(replacement, key, next);
+          } else {
+            hint.textContent = t("A YouTube nem töltötte be a listát. Nyisd meg a YouTube ↗ gombbal.",
+                                 "YouTube could not load the playlist. Open it with YouTube ↗.");
+          }
+        }, 650);
+      },
+      onAutoplayBlocked() {
+        if (frame.isConnected) {
+          session.mode = "paused";
+          hint.textContent = help;
+        }
+      }
+    }});
+  }
+
+  function select(item, autoplay = false) {
+    disconnect();
+    current = item;
+    youtubePlayer?.destroy();
+    youtubePlayer = null;
+    spotifyPlayer?.destroy();
+    spotifyPlayer = null;
+    el("stage").replaceChildren();
+    el("external").hidden = el("stop").hidden = !item;
+    for (const button of document.querySelectorAll(".play")) {
+      if (button.dataset.url === item?.url) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+    if (!item) {
+      el("current").textContent = t("Válassz egy lejátszási listát", "Choose a playlist");
+      el("hint").textContent = t("Hagyd nyitva ezt a lapot, hogy játék közben is szóljon a zene.",
+                                "Leave this tab open to keep the music playing while you return to the game.");
+      return;
+    }
+    channel.postMessage("stop");
+    connect(item);
+    el("current").textContent = item.name;
+    el("external").href = item.url;
+    el("external").textContent = item.service + " ↗";
+    if (item.service === "Spotify") {
+      el("hint").textContent = t("Nyomd meg a lejátszó ▶ gombját. Ha csak előnézetet kapsz, a Spotify ↗ gombbal nyisd meg a teljes listát és jelentkezz be.",
+                                "Press ▶ in the player. If you only get previews, use Spotify ↗ to open the full playlist and sign in.");
+      const mount = document.createElement("div");
+      mount.className = "spotify";
+      el("stage").append(mount);
+      playSpotify(mount, item, autoplay);
+    } else {
+      const frame = document.createElement("iframe");
+      frame.title = item.name;
+      frame.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+      el("stage").append(frame);
+      playYouTube(frame, item.key);
+    }
+    el("stage").scrollIntoView({block:"nearest"});
+  }
+
+  function render() {
+    history.replaceState(null, "", "#" + provider);
+    for (const button of el("providers").children) {
+      const active = button.id === provider;
+      button.setAttribute("aria-pressed", String(active));
+      button.classList.toggle("primary", active);
+    }
+    const items = library.filter(item => item.service === provider);
+    el("lists").replaceChildren();
+    el("empty").hidden = items.length !== 0;
+    if (current && !library.some(item => item.url === current.url)) select(null);
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const play = document.createElement("button");
+      play.className = "play";
+      play.dataset.url = item.url;
+      if (current?.url === item.url) play.setAttribute("aria-current", "true");
+      const title = document.createElement("span");
+      title.textContent = item.name;
+      const service = document.createElement("small");
+      service.textContent = item.service;
+      title.append(service);
+      play.append(title);
+      play.onclick = () => select(item);
+      const remove = document.createElement("button");
+      remove.className = "remove";
+      remove.textContent = "×";
+      remove.title = t("Eltávolítás: ", "Remove: ") + item.name;
+      remove.setAttribute("aria-label", remove.title);
+      remove.onclick = () => {
+        if (confirm(t("Eltávolítod a gyűjteményből? ", "Remove from your collection? ") + item.name))
+          request({action:"remove", url:item.url});
+      };
+      row.append(play, remove);
+      el("lists").append(row);
+    }
+  }
+
+  async function request(change) {
+    if (el("save").disabled) return;
+    const status = el("status");
+    status.className = "";
+    status.textContent = t("Betöltés…", "Loading…");
+    el("save").disabled = el("restore").disabled = true;
+    document.querySelectorAll(".remove").forEach(button => button.disabled = true);
+    try {
+      const response = await fetch("lists", change && {
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(change)
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        status.className = "error";
+        status.textContent = data.error;
+        return;
+      }
+      library = data;
+      if (change?.action === "add") provider = data[0].service;
+      render();
+      if (change?.action === "add") el("add").reset();
+      status.textContent = change ? t("Mentve.", "Saved.") : "";
+    } catch {
+      status.className = "error";
+      status.textContent = t("A listák nem érhetők el. Nyisd meg újra a Zenét az Útitársból.",
+                             "Playlists unavailable. Reopen Music from the Companion.");
+    } finally {
+      el("save").disabled = el("restore").disabled = false;
+      document.querySelectorAll(".remove").forEach(button => button.disabled = false);
+    }
+  }
+  for (const button of el("providers").children) {
+    button.onclick = () => {
+      provider = button.id;
+      render();
+    };
+  }
+  el("add").onsubmit = event => {
+    event.preventDefault();
+    request({action:"add", name:el("name").value, url:el("url").value});
+  };
+  el("restore").onclick = () => request({action:"defaults"});
+  el("stop").onclick = () => select(null);
+  select(null);
+  request();
+</script>
+</html>

@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.zip
+*.onnx
+userdata/
+backgrounds/
+clip/
+tmp/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.avif
+!/icon.jpg
