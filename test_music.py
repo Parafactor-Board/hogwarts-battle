@@ -58,6 +58,41 @@ class MusicTests(unittest.TestCase):
         self.path.write_text('[null, {}, {"name":"Test","url":"https://example.org"}]', encoding="utf-8")
         self.assertEqual(music.load(), [])
 
+    def test_desktop_controls_only_reach_the_current_player(self):
+        remote = music.MusicRemote()
+        self.enterContext(patch.object(remote.changed, "wait_for"))
+        app = SimpleNamespace(music=SimpleNamespace(remote=remote))
+        remote.exchange(dict(action="connect", client="one", name="Test", url="https://youtube.com/playlist?list=PL_one"))
+        poll = dict(action="poll", client="one", mode="playing", canStep=True)
+        remote.exchange(poll)
+        app.shown_music = remote.status()
+        self.assertEqual(app.shown_music, ("YouTube", "Test", "playing", True))
+        for button in ("play", "next", "previous"):
+            Companion.control_music(app, button)
+        self.assertEqual(remote.exchange(poll), ["pause", "next", "previous"])
+        self.assertEqual(remote.exchange(poll), [])
+        remote.send("stop")
+        remote.exchange(dict(action="connect", client="two", name="Music", url=music.DEFAULTS[0][1]))
+        self.assertEqual(remote.exchange(poll), ["disconnect"])
+        remote.exchange(dict(action="close", client="one"))
+        self.assertEqual(remote.exchange(dict(action="poll", client="two", mode="paused")), [])
+        app.shown_music = remote.status()
+        self.assertEqual(app.shown_music, ("Spotify", "Music", "paused", False))
+        Companion.control_music(app, "play")
+        self.assertEqual(remote.exchange(dict(action="poll", client="two", mode="playing")), ["play"])
+        remote.exchange(dict(action="close", client="two"))
+        self.assertIsNone(remote.status())
+
+    def test_closed_browser_expires_without_a_close_message(self):
+        remote = music.MusicRemote()
+        with patch.object(remote.changed, "wait_for"), patch("music.time.monotonic", return_value=10):
+            remote.exchange(dict(action="connect", client="test", name="Music", url=music.DEFAULTS[0][1]))
+            self.assertIsNotNone(remote.status())
+        with patch("music.time.monotonic", return_value=17):
+            self.assertIsNone(remote.status())
+            remote.send("next")
+            self.assertEqual(remote.commands, [])
+
     @patch("companion.webbrowser.open_new_tab")
     def test_button_reuses_local_server_and_only_accepts_local_changes(self, browser):
         app = SimpleNamespace(music=None)
@@ -67,6 +102,9 @@ class MusicTests(unittest.TestCase):
         Companion.open_music(app)
         self.assertIs(app.music, server)
         browser.assert_called_with(server.url)
+        for provider in ("Spotify", "YouTube"):
+            Companion.open_music(app, provider)
+            browser.assert_called_with(server.url + "#" + provider)
         self.assertEqual(server.server_address[0], "127.0.0.1")
         conn = HTTPConnection(server.host, timeout=5)
         self.addCleanup(conn.close)
@@ -83,6 +121,18 @@ class MusicTests(unittest.TestCase):
             self.assertEqual(self.path.exists(), expected == 200)
         conn.request("GET", server.root + "lists")
         self.assertEqual(json.loads(conn.getresponse().read())[0]["key"], "PL_custom")
+        body = json.dumps(dict(action="connect", client="browser", name="Score", url=music.DEFAULTS[0][1]))
+        headers = {"Content-Type": "application/json", "Origin": "https://example.org"}
+        conn.request("POST", server.root + "player", body, headers)
+        self.assertEqual(conn.getresponse().status, 403)
+        self.assertIsNone(server.remote.status())
+        headers["Origin"] = "http://" + server.host
+        conn.request("POST", server.root + "player", body, headers)
+        self.assertEqual(json.loads(conn.getresponse().read()), [])
+        server.remote.send("play")
+        conn.request("POST", server.root + "player", json.dumps(dict(action="poll", client="browser", mode="paused")),
+                     headers)
+        self.assertEqual(json.loads(conn.getresponse().read()), ["play"])
 
 
 if __name__ == "__main__":
