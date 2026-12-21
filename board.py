@@ -190,7 +190,7 @@ class Board(tk.Toplevel):
         self.motes = [(random.uniform(90, self.artwork[0]-90), random.uniform(0, 1110),
                        random.uniform(12, 47), random.uniform(0, 6.28)) for _ in range(65)]
         self.mist_images = []
-        self.mist_scale = None
+        self.mist_layout = None
         self.burst = None
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Motion>", self.motion)
@@ -203,6 +203,8 @@ class Board(tk.Toplevel):
         for key, delta in (("plus", 1), ("KP_Add", 1), ("minus", -1), ("KP_Subtract", -1), ("0", 0), ("KP_0", 0)):
             self.bind(f"<Key-{key}>", lambda _, step=delta: self.zoom(step))
         self.bind("<F11>", lambda _: self.action("full"))
+        self.bind("<Key-r>", lambda _: self.rotate())
+        self.bind("<Key-R>", lambda _: self.rotate(False))
         self.bind("<Escape>", lambda _: self.full and self.action("full"))
         if not table:
             self.bind("<Control-z>", lambda _: self.action("undo"))
@@ -217,8 +219,6 @@ class Board(tk.Toplevel):
     def make_zoom_bar(self):
         # The bar stays on screen even if the artwork is much larger than the TV.
         self.bar = tk.Frame(self, bg="#876137", padx=1, pady=1)
-        if not self.table:
-            self.bar.place(relx=0.947, rely=0.925, anchor="se")
         self.zoom_buttons = []
         for title, delta in (("−", -1), ("100%", 0), ("+", 1)):
             button = tk.Button(self.bar, text=title, command=lambda step=delta: self.zoom(step),
@@ -227,14 +227,28 @@ class Board(tk.Toplevel):
                                highlightthickness=0, repeatdelay=400 if delta else 0, repeatinterval=75)
             button.pack(side="left", padx=(1 if self.zoom_buttons else 0, 0))
             self.zoom_buttons.append(button)
+        self.rotate_button = tk.Button(self.bar, text="↻ 90°", command=self.rotate, bg="#0d1a2c",
+                                       fg=LIGHT, activebackground="#2b4054", activeforeground="white",
+                                       cursor="hand2", relief="flat", bd=0, highlightthickness=0)
+        self.rotate_button.pack(side="left", padx=(1, 0))
 
     def zoom(self, delta):
         if delta:
             self.view.resize(delta)
         else:
-            self.view = View()
+            self.view = View(rotation=self.view.rotation)
         self.update_view()
         self.schedule_save()
+
+    def rotate(self, clockwise=True):
+        self.view.rotate(clockwise)
+        self.canvas.delete("fx")
+        self.paint()
+        self.schedule_save()
+
+    def screen_point(self, x, y):
+        x, y = self.view.point(x, y, self.artwork)
+        return self.left+x*self.scale, self.top+y*self.scale
 
     def pan(self, event):
         if self.drag is None:
@@ -244,8 +258,15 @@ class Board(tk.Toplevel):
         self.drag = event.x, event.y
         self.canvas.configure(cursor="fleur")
 
+    def viewport_size(self):
+        # A hidden board has no canvas geometry yet. Keep its preview in screen coordinates.
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if min(w, h) < 2:
+            return self.area[2:] if self.area else self.artwork
+        return w, h
+
     def shift(self, dx, dy):
-        self.view.move(self.canvas.winfo_width(), self.canvas.winfo_height(), dx, dy, self.artwork)
+        self.view.move(*self.viewport_size(), dx, dy, self.artwork)
         self.update_view(moving=True)
         self.schedule_save()
 
@@ -302,6 +323,7 @@ class Board(tk.Toplevel):
         size = max(13, round(min(w/1280, h/720)*18))
         for index, button in enumerate(self.zoom_buttons):
             button.configure(font=("Segoe UI", -size, "bold"), width=6 if index == 1 else 3, pady=size//3)
+        self.rotate_button.configure(font=("Segoe UI", -size, "bold"), width=6, pady=size//3)
         self.paint()
 
     def paint(self, fade=False):
@@ -314,7 +336,8 @@ class Board(tk.Toplevel):
         else:
             p = self.player
             self.frame = render(self.name, p.health, p.attack, p.influence, self.paused, self.full, bool(self.history))
-        if fade and previous and self.winfo_viewable() and not self.paused:
+        self.frame = self.view.orient(self.frame)
+        if fade and previous and previous.size == self.frame.size and self.winfo_viewable() and not self.paused:
             self.crossfade(previous, time.monotonic())
         else:
             self.update_view()
@@ -339,12 +362,18 @@ class Board(tk.Toplevel):
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
         self.scale, self.left, self.top = self.view.layout(w, h, self.artwork)
         s, x, y = self.scale, self.left, self.top
-        aw, ah = self.artwork
-        if self.table and not self.controlled:
-            cx, cy = ZOOM_CENTER
+        aw, ah = self.frame.size
+        if not self.table:
+            if self.view.rotation == 180:
+                self.bar.place(relx=0.053, rely=0.075, anchor="nw")
+            else:
+                self.bar.place(relx=0.947, rely=0.925, anchor="se")
+        elif not self.controlled:
+            cx, cy = self.screen_point(*ZOOM_CENTER)
             bw, bh = self.bar.winfo_reqwidth(), self.bar.winfo_reqheight()
-            if bw <= 405*s and bh <= 124*s and bw/2 <= x+cx*s <= w-bw/2 and bh/2 <= y+cy*s <= h-bh/2:
-                self.bar.place(x=round(x+cx*s), y=round(y+cy*s), anchor="center")
+            room_w, room_h = self.view.oriented_size((405, 124))
+            if bw <= room_w*s and bh <= room_h*s and bw/2 <= cx <= w-bw/2 and bh/2 <= cy <= h-bh/2:
+                self.bar.place(x=round(cx), y=round(cy), anchor="center")
             else:
                 self.bar.place(x=w-8, y=8, anchor="ne")
         # Only resample the visible rectangle, even at 250% on a 4K screen.
@@ -360,6 +389,8 @@ class Board(tk.Toplevel):
     def target(self, event):
         x, y = (event.x-self.left)/self.scale, (event.y-self.top)/self.scale
         for key, (cx, cy, w, h, _) in self.controls.items():
+            cx, cy = self.view.point(cx, cy, self.artwork)
+            w, h = self.view.oriented_size((w, h))
             if abs(cx-x) <= w and abs(cy-y) <= h:
                 if key == "undo" and not self.history:
                     return None
@@ -383,13 +414,15 @@ class Board(tk.Toplevel):
             return
         cx, cy, w, h, title = self.controls[key]
         s = self.scale
-        x, y = self.left+cx*s, self.top+cy*s
+        x, y = self.screen_point(cx, cy)
         if w == h:
             self.canvas.create_oval(x-w*s, y-h*s, x+w*s, y+h*s, outline=LIGHT, width=2, tags="hover")
         else:
-            self.canvas.create_line(x-w*s/2, y+h*s, x+w*s/2, y+h*s, fill=LIGHT, width=2, tags="hover")
+            self.canvas.create_line(*self.screen_point(cx-w/2, cy+h), *self.screen_point(cx+w/2, cy+h),
+                                    fill=LIGHT, width=2, tags="hover")
         if cy == 137:
-            self.canvas.create_text(self.left+min(2310, max(250, cx))*s, y+86*s, text=title, fill=LIGHT,
+            self.canvas.create_text(*self.screen_point(min(2310, max(250, cx)), cy+86), angle=-self.view.rotation,
+                                    text=title, fill=LIGHT,
                                     font=("Segoe UI", -max(11, int(29*s)), "bold"), tags="hover")
 
     def click(self, event):
@@ -451,16 +484,16 @@ class Board(tk.Toplevel):
 
     def draw_mist(self, t):
         s = self.scale
-        if s != self.mist_scale:
+        if (s, self.view.rotation) != self.mist_layout:
             self.mist_images = []
             for i, width in enumerate(MIST_WIDTHS):
                 size = max(1, round(width*s)), max(1, round(width*s/4))
                 texture = mist_texture(i).resize(size, Image.Resampling.BILINEAR)
-                self.mist_images.append(ImageTk.PhotoImage(texture, master=self.canvas))
-            self.mist_scale = s
+                self.mist_images.append(ImageTk.PhotoImage(self.view.orient(texture), master=self.canvas))
+            self.mist_layout = s, self.view.rotation
         for i, (x, y) in enumerate(mist_positions(t)):
             sprite = self.mist_images[i % len(self.mist_images)]
-            self.canvas.create_image(self.left+x*s, self.top+y*s, image=sprite, tags="fx")
+            self.canvas.create_image(*self.screen_point(x, y), image=sprite, tags="fx")
 
     def animate(self):
         if self.paused:
@@ -470,11 +503,12 @@ class Board(tk.Toplevel):
             return
         c, s, t = self.canvas, self.scale, time.monotonic()
         c.delete("fx")
+        point = self.screen_point
 
         def spark(x, y, r, color):
-            x, y, r = self.left+x*s, self.top+y*s, r*s
-            c.create_polygon(x, y-r, x+r*0.3, y, x, y+r, x-r*0.3, y, fill=color, tags="fx")
-            c.create_line(x-r*0.62, y, x+r*0.62, y, fill=color, tags="fx")
+            c.create_polygon(*point(x, y-r), *point(x+r*0.3, y), *point(x, y+r), *point(x-r*0.3, y),
+                             fill=color, tags="fx")
+            c.create_line(*point(x-r*0.62, y), *point(x+r*0.62, y), fill=color, tags="fx")
 
         weather = PLACES[self.index].weather if self.table else "glow"
         motes = self.motes
@@ -484,13 +518,12 @@ class Board(tk.Toplevel):
         for x, y, speed, phase in motes:
             if weather == "rain":
                 y = 68 + (y+t*speed*12) % 1280
-                px, py = self.left+x*s, self.top+y*s
-                c.create_line(px, py, px-5*s, py+21*s, fill="#7695ad", tags="fx")
+                c.create_line(*point(x, y), *point(x-5, y+21), fill="#7695ad", tags="fx")
                 continue
             if weather == "snow":
                 y = 68 + (y+t*speed*2) % 1280
                 x += 42*math.sin(t+phase)
-                px, py = self.left+x*s, self.top+y*s
+                px, py = point(x, y)
                 r = max(1, speed*s/9)
                 c.create_oval(px-r, py-r, px+r, py+r, fill="#e0f3fd", outline="", tags="fx")
                 continue

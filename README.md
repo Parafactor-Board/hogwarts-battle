@@ -13,6 +13,13 @@ kártyahatásokat a játékosok kezelik. A csomag nem tartalmaz helyszínfotóka
    kártyát a tévére, és a +/− gombokkal vagy az előnézet feletti görgővel
    igazítsd hozzá a táblát. Az előnézet húzásával mozgathatod, a százalékra
    kattintva visszaállíthatod. A televízióhoz nem kell érintőképernyő.
+4. A **↻ 90°** gomb vagy az **R** billentyű jobbra, a **Shift+R** balra
+   forgatja a táblát. Két kattintással az asztal túloldala felé fordíthatod.
+   A forgatás, a nagyítás, a kicsinyítés és az eltolás csak a külön táblaablakra
+   hat. Az Útitárs előnézetében mindig a teljes tábla látszik, olvasható
+   irányban. Az önálló táblákon a nagyítógombok mellett találod a forgatást.
+   Az alaptábla és a játékostábla külön megjegyzi az irányát. A nagyítás
+   visszaállítása nem módosítja a forgatást.
 
 Az **Alaptábla** és **Játékostábla** önállóan, saját kezelőgombokkal is
 indítható. Az Útitárs a saját táblaablakát vezérli, nincs szükség a külön

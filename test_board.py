@@ -2,15 +2,55 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from board import MIST_WIDTHS, Player, mist_positions, mist_texture, table_area
+from PIL import Image
+
+from board import Board, CONTROLS, MIST_WIDTHS, Player, mist_positions, mist_texture, table_area
 from table import (DEFAULT_SIZES, DIVIDER, LARGE, SIZE_LIMITS, SQUARE, STANDARD, TABLE_SIZE, UNITS_PER_MM,
                    load_sizes, save_sizes, slots, valid_sizes)
 from view import MAX_ZOOM, MIN_ZOOM, View
 
 
 class BoardTests(unittest.TestCase):
+    def test_quarter_turns_match_artwork_and_controls(self):
+        image = Image.new("L", (4, 3))
+        image.putpixel((1, 0), 255)
+        view = View(125, .25, .75)
+        for angle, pixel in ((0, (1, 0)), (90, (2, 1)), (180, (2, 2)), (270, (0, 2))):
+            self.assertEqual(view.rotation, angle)
+            frame = view.orient(image)
+            self.assertEqual(frame.size, view.oriented_size(image.size))
+            self.assertEqual(frame.getpixel(pixel), 255)
+            self.assertEqual(view.point(1.5, .5, image.size), (pixel[0]+.5, pixel[1]+.5))
+            board = SimpleNamespace(view=view, artwork=(2560, 1440), controls=CONTROLS, scale=.5, left=20, top=-30)
+            x, y = Board.screen_point(board, 1280+180, 1275)
+            self.assertEqual(Board.target(board, SimpleNamespace(x=x, y=y)), "end")
+            view.rotate()
+        self.assertEqual(view, View(125, .25, .75))
+
+    def test_rotation_fits_and_pans_in_screen_coordinates(self):
+        view = View()
+        view.rotate(False)
+        self.assertEqual(view.rotation, 270)
+        self.assertEqual(view.layout(1080, 1920, TABLE_SIZE), (.75, 0, 240))
+        view.resize(100)
+        view.move(1080, 1920, 9999, -9999, TABLE_SIZE)
+        self.assertEqual(view.layout(1080, 1920, TABLE_SIZE), (1.5, 0, -960))
+
+    def test_rotation_persists_and_legacy_views_keep_their_zoom(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "table.json"
+            path.write_text('{"zoom":125,"x":0.25,"y":0.5}', encoding="utf-8")
+            view = View.load(path)
+            self.assertEqual(view, View(125, .25, .5))
+            view.rotate()
+            view.save(path)
+            self.assertEqual(View.load(path), View(125, .5, .25, 90))
+            path.write_text('{"zoom":125,"x":0.25,"y":0.5,"rotation":45}', encoding="utf-8")
+            self.assertEqual(View.load(path), View(125, .25, .5))
+
     def test_mist_has_soft_transparent_edges_and_low_opacity(self):
         for seed in range(len(MIST_WIDTHS)):
             texture = mist_texture(seed)

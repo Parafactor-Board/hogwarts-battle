@@ -39,6 +39,29 @@ class LocationTests(unittest.TestCase):
         with self.assertRaises(IndexError):
             backgrounds.select(21)
 
+    @patch("companion.ImageTk.PhotoImage", side_effect=lambda image: image)
+    @patch("companion.surface")
+    def test_companion_preview_ignores_tv_rotation_zoom_and_pan(self, surface, photo):
+        original = Image.new("RGB", (400, 300), "navy")
+        original.paste("red", (0, 0, 40, 30))
+        surface.return_value = original
+        board = Mock(index=2, sizes=())
+        board.frame = original.transpose(Image.Transpose.ROTATE_270)
+        board.view.rotation, board.view.zoom, board.view.x, board.view.y = 90, 250, 0, 1
+        preview = Mock()
+        preview.winfo_width.return_value, preview.winfo_height.return_value = 320, 180
+        app = SimpleNamespace(board=board, preview=preview)
+        Companion.draw_preview(app)
+        self.assertEqual(app.photo.size, (240, 180))
+        self.assertEqual(app.photo.getpixel((5, 5)), (255, 0, 0))
+        board.view.rotation, board.view.zoom = 180, 15
+        before = app.photo.tobytes()
+        Companion.draw_preview(app)
+        self.assertEqual(app.photo.tobytes(), before)
+        board.index = 3
+        Companion.draw_preview(app)
+        surface.assert_called_with((), 3, True)
+
     def test_local_picture_is_copied_and_offline(self):
         picture = self.root / "őszi erdő.jpg"
         Image.new("RGB", (405, 540), "green").save(picture)

@@ -8,7 +8,7 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 import backgrounds
 import image_search
@@ -285,7 +285,6 @@ class Companion(tk.Tk):
         self.busy = False
         self.use_ai = tk.BooleanVar(value=True)
         self.preview_job = None
-        self.preview_scale = 1.0
         self.music = None
         self.sidebar()
         self.controls_panel()
@@ -293,6 +292,8 @@ class Companion(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Left>", lambda _: self.step(-1))
         self.bind("<Right>", lambda _: self.step(1))
+        self.bind("<Key-r>", lambda _: self.board.rotate())
+        self.bind("<Key-R>", lambda _: self.board.rotate(False))
         self.board.bind("<Unmap>", lambda _: self.after_idle(self.sync_controls))
         self.board.bind("<Map>", lambda _: self.after_idle(self.sync_controls))
         self.after(150, self.poll)
@@ -420,6 +421,8 @@ class Companion(tk.Tk):
         top.pack(fill="x")
         self.table_button = button(top, "", self.toggle_table)
         self.table_button.pack(side="right")
+        self.rotate_button = button(top, "↻ 90°", self.board.rotate)
+        self.rotate_button.pack(side="right", padx=(6, 6))
         self.heading = label(top, "", 16, WHITE, True)
         self.heading.pack(side="left")
         nav = tk.Frame(main, bg=BG)
@@ -449,17 +452,16 @@ class Companion(tk.Tk):
         self.preview.bind("<MouseWheel>", lambda e: self.board.zoom(5 if e.delta > 0 else -5))
         self.preview.bind("<Button-1>", self.start_drag)
         self.preview.bind("<B1-Motion>", self.drag)
-        self.preview.bind("<ButtonRelease-1>", lambda _: self.schedule_preview())
-        self.board.bind("<Configure>", self.schedule_preview, add="+")
 
     def start_drag(self, event):
         self.drag_point = event.x, event.y
 
     def drag(self, event):
         x, y = self.drag_point
-        self.board.shift((event.x-x)/self.preview_scale, (event.y-y)/self.preview_scale)
+        tw, th = self.board.viewport_size()
+        ratio = max(tw/self.preview.winfo_width(), th/self.preview.winfo_height())
+        self.board.shift((event.x-x)*ratio, (event.y-y)*ratio)
         self.drag_point = event.x, event.y
-        self.schedule_preview()
 
     def schedule_preview(self, event=None):
         if not self.preview_job:
@@ -469,17 +471,11 @@ class Companion(tk.Tk):
         self.preview_job = None
         board = self.board
         w, h = self.preview.winfo_width(), self.preview.winfo_height()
-        if board.frame is None or w < 4 or h < 4:
+        if w < 4 or h < 4:
             return
-        tw, th = board.canvas.winfo_width(), board.canvas.winfo_height()
-        if tw < 2 or th < 2:
-            tw, th = board.frame.size
-        self.preview_scale = min(w/tw, h/th)
-        pw, ph = max(1, round(tw*self.preview_scale)), max(1, round(th*self.preview_scale))
-        scale, x, y = board.view.layout(pw, ph, board.artwork)
-        picture = board.frame.transform((pw, ph), Image.Transform.AFFINE,
-                                        (1/scale, 0, -x/scale, 0, 1/scale, -y/scale),
-                                        Image.Resampling.BILINEAR, fillcolor="#050a16")
+        # The controller always shows the entire upright mat, independent of the TV viewport.
+        artwork = surface(board.sizes, board.index, True)
+        picture = ImageOps.contain(artwork, (w, h), Image.Resampling.LANCZOS)
         self.photo = ImageTk.PhotoImage(picture)
         self.preview.delete("all")
         self.preview.create_image(w//2, h//2, image=self.photo)
@@ -699,11 +695,10 @@ class Companion(tk.Tk):
                 self.status.configure(text=text(f"Mentve: {done}/{total}.", f"Saved: {done}/{total}."))
                 if errors and not self.stop.is_set():
                     messagebox.showwarning(self.title(), "\n".join(errors), parent=self)
-        state = (self.board.view.zoom, self.board.view.x, self.board.view.y, self.board.full, self.board.paused)
+        state = (self.board.view.zoom, self.board.full, self.board.paused)
         if state != getattr(self, "last_state", None):
             self.last_state = state
             self.sync_controls()
-            self.schedule_preview()
         self.sync_music()
         self.after(150, self.poll)
 
